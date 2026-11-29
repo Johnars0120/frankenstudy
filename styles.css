@@ -25,7 +25,9 @@ main{max-width:1080px;margin:0 auto;padding:24px 18px 40px}
 .btn.secondary{background:transparent;color:var(--ink);border:1px solid var(--green)}
 .btn.big{font-size:18px;padding:12px 22px}
 .btn:disabled{opacity:.5;cursor:not-allowed}
-textarea,input[type=password]{width:100%;background:#0b1710;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 system-ui,sans-serif}
+textarea,input[type=password],select{width:100%;background:#0b1710;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 system-ui,sans-serif}
+select{width:auto}
+.sample-row{margin-top:12px}
 .field-label{display:block;margin:12px 0 4px;font-weight:600}
 .status{font-size:13px;color:var(--amber);min-height:18px;margin:6px 0}
 .stitch-bar{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:16px}

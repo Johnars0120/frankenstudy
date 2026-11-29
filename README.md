@@ -6,12 +6,19 @@ FrankenStudy stitches three inputs that normally never work together into one
 study guide:
 
 1. **A lecture PDF** — text extracted in your browser with pdf.js.
-2. **A photo of handwritten notes** — previewed in the app.
-3. **A voice recording** — recorded or uploaded, with playback.
+2. **A photo of handwritten notes** — previewed in the app, and readable with
+   one click: “Recognise text (OCR)” runs Tesseract.js in your browser
+   (Chinese + English), loaded from CDN only when you press the button.
+3. **A voice recording** — recorded or uploaded, with playback, and
+   transcribable live with your browser's built-in speech recognition
+   (Chinese zh-CN / English en-US) via the “Transcribe speech” button.
 
 Press **“Stitch study guide”** and you get a summary, key points, flip
 flashcards, and a 5-question quiz — all generated locally from *your own*
 words. Nothing is uploaded anywhere, no account and no API key are needed.
+Two one-click sample lectures (English and 中文) fill all three inputs so
+you can try it immediately, and your inputs are saved in the browser so a
+refresh does not lose them.
 
 ## The Frankenstein concept
 
@@ -38,16 +45,32 @@ This project was built spec-first, the way Kiro is meant to be used:
   testable JavaScript in `app.js` (`splitSentences`, `scoreSentences`,
   `makeFlashcards`, `makeQuiz`).
 
+## Chinese support
+
+The stitcher works in Chinese as well as English: sentence splitting handles
+`。！？；` as well as `.!?`, keywords are scored from Chinese character
+bigrams, definition flashcards handle `X是…` / `X是指…` (for example
+“什么是过拟合？”), and quiz blanks use whole Chinese terms (for example
+`过拟合`, `验证集`) instead of splitting a word in half. The UI stays in
+English; only the lecture content can be Chinese. Try “Load sample lecture
+(中文)” for a full Chinese example.
+
 ## Honest limits
 
-- **No OCR in this build.** A note photo is previewed, but the text used
-  for the guide is text you type or paste. The UI says this on the card.
-- **No speech recognition in this build.** Voice is recorded / played back,
-  but the transcript used for the guide is text you type or paste. The UI
-  says this on the card.
+- **OCR is on demand, not magic.** Tesseract.js loads from CDN the first
+  time you press “Recognise text (OCR)”, with the `chi_sim+eng` language data
+  — that first use needs network. Recognition is local after that, and you
+  can always edit the recognised text or paste the note text instead.
+- **Speech recognition depends on the browser.** It uses the Web Speech API,
+  which is supported in Chrome (where the recognition service runs in the
+  cloud — audio goes to the browser vendor, not to us). If the API is
+  unavailable, the app says so and the paste fallback still works.
 - **No LLM call.** The study guide is extractive (top-scored sentences from
   your inputs). The optional API-key field on the page is inert — it is
   never sent anywhere by this page.
+- **No server.** There is no backend, no account, and no upload. Quiz source
+  sentences are shown only after you check your answers, so they cannot give
+  the answer away while you are answering.
 
 ## How to run
 
@@ -64,7 +87,8 @@ python3 -m http.server 8000
 
 PDF text extraction uses the pdf.js CDN. If you are offline, that step is
 skipped — paste the lecture text into the PDF text box instead and the
-stitcher works the same way.
+stitcher works the same way. OCR also needs network on first use (see above);
+speech transcription needs a browser that supports the Web Speech API.
 
 ## Project structure
 

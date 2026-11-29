@@ -34,14 +34,16 @@
   <section class="intro">
     <h2>How the monster is made</h2>
     <p>Three inputs that never belonged together — a PDF, a photo of handwriting, and a voice
-    recording — are stitched into one guide. Nothing leaves your browser: all parsing and
-    study-guide generation runs locally. No account, no API key, no paid service is required.
-    If a file cannot be parsed automatically, paste its text and the stitcher uses that instead.</p>
+    recording — are stitched into one guide. All parsing and study-guide generation runs locally.
+    No account, no API key, no paid service is required. Speech transcription, if you use it,
+    runs through your browser's built-in speech service. If a file cannot be parsed automatically,
+    paste its text and the stitcher uses that instead.</p>
     <ol class="steps">
       <li><strong>1 · Feed the monster</strong> — add a PDF, a note photo, and/or a voice clip.</li>
       <li><strong>2 · Stitch it</strong> — press “Stitch study guide”.</li>
       <li><strong>3 · Study</strong> — read the summary, flip flashcards, take the 5-question quiz.</li>
     </ol>
+    <p class="sample-row"><span class="hint">Try it instantly: </span><button class="btn" id="sample-en-btn" type="button">Load sample lecture (English)</button> <button class="btn secondary" id="sample-zh-btn" type="button">Load sample lecture (中文)</button></p>
   </section>
 
   <section class="grid" aria-label="Inputs">
@@ -60,13 +62,15 @@
 
     <article class="card" id="note-card">
       <h2>✍️ Handwritten notes</h2>
-      <p class="hint">Upload a photo of your notes to keep it attached to the guide. This build does
-      not run OCR in the browser, so paste the note text — that is the text the stitcher uses.</p>
+      <p class="hint">Upload a photo of your notes to keep it attached to the guide. Press
+      “Recognise text (OCR)” to read the handwriting in your browser (Chinese + English,
+      loaded on demand), or paste the note text below.</p>
       <div class="dropzone" id="note-drop" tabindex="0" role="button" aria-label="Upload note photo">
         <span>Drop a photo here, or</span>
         <label class="btn">Choose photo <input type="file" id="note-input" accept="image/*" hidden></label>
       </div>
       <img id="note-preview" alt="Preview of your handwritten notes" hidden>
+      <p><button class="btn secondary" id="ocr-btn" type="button">🔍 Recognise text (OCR)</button></p>
       <label class="field-label" for="note-text">Note text (typed / pasted — used for the guide)</label>
       <textarea id="note-text" rows="6" placeholder="Type or paste what your handwritten notes say…"></textarea>
       <p class="status" id="note-status" aria-live="polite"></p>
@@ -74,12 +78,20 @@
 
     <article class="card" id="voice-card">
       <h2>🎙️ Voice recording</h2>
-      <p class="hint">Record a short explanation or upload an audio file. This build does not run
-      speech recognition in the browser, so paste a transcript — that is the text the stitcher uses.</p>
+      <p class="hint">Record a short explanation, upload an audio file, or transcribe live speech
+      with your browser. You can also paste a transcript — that is the text the stitcher uses.</p>
       <div class="rec-row">
         <button class="btn" id="rec-start" type="button">● Record</button>
         <button class="btn secondary" id="rec-stop" type="button" disabled>Stop</button>
         <span class="status" id="rec-status" aria-live="polite">Microphone is only used if you press Record.</span>
+      </div>
+      <div class="rec-row">
+        <label class="field-label" for="transcribe-lang" style="margin:0 6px 0 0">Transcribe in</label>
+        <select id="transcribe-lang">
+          <option value="zh-CN">中文 (zh-CN)</option>
+          <option value="en-US">English (en-US)</option>
+        </select>
+        <button class="btn secondary" id="transcribe-btn" type="button">🎙️ Transcribe speech</button>
       </div>
       <audio id="rec-player" controls hidden></audio>
       <label class="btn">Upload audio <input type="file" id="audio-input" accept="audio/*" hidden></label>
@@ -124,7 +136,8 @@
 
 <footer>
   <p>FrankenStudy · Kiroween 2026 · Frankenstein category · Built with Kiro specs, steering and hooks.
-  All processing is local; no data is uploaded. See README.md for how Kiro was used.</p>
+  Study-guide generation is local; OCR loads on demand and speech transcription uses your
+  browser's built-in service. No data is sent to our servers. See README.md for how Kiro was used.</p>
 </footer>
 <script src="app.js"></script>
 </body>
