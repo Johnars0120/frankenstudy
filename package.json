@@ -1,0 +1,1 @@
+{"description":"FrankenStudy — stitch lecture PDFs, handwritten notes and voice into one study guide. Kiroween 2026, Frankenstein category.","license":"MIT","name":"frankenstudy","private":true,"scripts":{"test":"node tests/run.js"},"version":"1.0.0"}

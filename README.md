@@ -82,6 +82,14 @@ English; only the lecture content can be Chinese. Try “Load sample lecture
   Know moves the next-review date forward (+1, +3, +7 days, then up to
   +30 days); Don't know marks it due today. The page shows a “Due for
   review” count and list, stored in `localStorage`.
+- **Backup / restore.** Saved guides and review history live only in this
+  browser, so “Export all data (.json)” downloads one JSON backup file
+  (format `frankenstudy-backup`, version 1, with the export date) and
+  “Import data” reads it back — on this computer or another one. The file
+  is validated before anything is applied (a malformed file is refused with
+  a clear error and nothing is changed), and if you already have saved
+  guides, the app asks for confirmation before replacing them. Your API
+  key is **never** in the backup file.
 
 ## Optional LLM enhancement
 
@@ -164,12 +172,30 @@ skipped — paste the lecture text into the PDF text box instead and the
 stitcher works the same way. OCR also needs network on first use (see above);
 speech transcription needs a browser that supports the Web Speech API.
 
+## Tests
+
+No dependencies, no network, no build step:
+
+```bash
+node --check app.js
+npm test            # runs node tests/run.js — unit tests for the pure
+                    # functions in app.js (splitting, scoring, flashcards,
+                    # quiz, Anki export, review scheduling, LLM/audio
+                    # helpers, backup validation)
+```
+
+Every push to `main` also runs these checks in GitHub Actions
+(`.github/workflows/test.yml`).
+
 ## Project structure
 
 ```
 index.html          UI: three input cards, stitch bar, study-guide output
 styles.css          Dark Frankenstein theme
 app.js              PDF parsing, voice recording, extractive stitching, quiz
+tests/run.js        Node unit tests for the pure functions in app.js
+package.json        "test": "node tests/run.js" (no dependencies, no build)
+.github/workflows/test.yml   CI: node --check + npm test on push to main
 .kiro/
   specs/frankenstudy/  requirements.md, design.md, tasks.md
   steering/            product.md, tech.md

@@ -175,6 +175,15 @@
     <div id="saved-list"></div>
     <h3>🔁 Due for review — <span id="due-count">0 due for review</span></h3>
     <div id="due-list"></div>
+    <h3>💾 Back up your data</h3>
+    <p class="hint">Saved guides and review history live only in this browser. Export a backup
+    file to keep them safe, or to move them to another computer. The backup never contains
+    your API key.</p>
+    <p>
+      <button class="btn" id="export-data-btn" type="button">Export all data (.json)</button>
+      <label class="btn secondary">Import data <input type="file" id="import-input" accept="application/json,.json" hidden></label>
+      <span class="status" id="data-status" aria-live="polite"></span>
+    </p>
   </section>
 </main>
 

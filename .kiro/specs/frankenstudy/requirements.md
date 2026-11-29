@@ -72,6 +72,24 @@ University of Information Technology. Solo entrant, student.
   steps the next-review date forward (+1, +3, +7 days, then up to +30 days);
   Don't know marks the card due today. Review state is stored in
   localStorage and the page shows a “Due for review” count and list.
+- R18. Backup / restore: an “Export all data” button downloads one JSON file
+  (format `frankenstudy-backup`, version 1, with the export date) containing
+  the saved guides (R15), the review data (R17), the current inputs, and the
+  LLM settings without the API key. An “Import data” file picker reads a
+  backup back: the file must be validated before anything is applied — a
+  file that is not valid JSON, has the wrong format or version, or contains
+  a malformed guide or review entry is refused with a clear error and
+  nothing is changed. If saved guides already exist and the backup contains
+  guides, the app must ask for confirmation (native confirm dialog) before
+  replacing them. Import restores the guides, review data, inputs, and LLM
+  settings; it never changes the current API key.
+- R19. Tests in the repo + CI: `tests/run.js` contains Node unit tests for
+  the pure functions in `app.js` (splitting, scoring, flashcards, quiz,
+  Anki export, review scheduling, LLM/audio helpers, backup validation),
+  runnable with plain `node tests/run.js` (or `npm test`) with no extra
+  dependencies and no network. A GitHub Actions workflow
+  (`.github/workflows/test.yml`) runs `node --check app.js` and `npm test`
+  on every push / pull request to `main`.
 - R9. No secrets, no API keys, and no fake demo data that pretends to be a
   real lecture. Empty state must be honest about what is missing.
 - R10. The repo must contain a `/.kiro` directory at the root (not git-ignored),
@@ -103,4 +121,7 @@ University of Information Technology. Solo entrant, student.
 - N3. All file processing is local; no upload to any server except the three
   opt-in cases the user explicitly triggers (the configured LLM endpoint,
   the audio API fallback for uploaded audio, and the browser vendor's speech
-  service for live-mic transcription).
+  service for live-mic transcription). A backup file is written only when
+  the user presses Export, and it never contains the API key.
+- N4. The repo ships its own tests (`tests/run.js`, no dependencies) and CI
+  (`.github/workflows/test.yml`); the static site has no build step.

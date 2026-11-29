@@ -66,6 +66,24 @@ Static single-page app, three files, no build step, no backend:
     skips local Whisper. Files over 25 MB (`MAX_AUDIO_BYTES`) are refused
     before any attempt. With no key, no request is ever sent. Both
     failures are reported plainly and existing text is kept.
+12. Backup / restore (`buildBackupData`, `validateBackupData`,
+    `exportAllData`, `importDataFile`): Export downloads one JSON file
+    (`frankenstudy-backup`, version 1, with `exportedAt`) holding the saved
+    guides, the review store, the current inputs, and the LLM settings
+    minus the API key — the key is never serialised. Import parses the file
+    and runs `validateBackupData` first (format, version, guides list with
+    id/title/summary/cards-with-front-and-back/quiz, review entries with
+    front/due); any failure refuses the file and changes nothing. If saved
+    guides already exist and the backup has guides, a native `confirm()`
+    asks before replacing them. On success the stores are written, inputs
+    and LLM fields are restored (key untouched), and the saved-guides and
+    due lists re-render.
+13. Tests in the repo: `tests/run.js` requires `app.js` with a minimal DOM
+    + localStorage stub (the app wires listeners at load time) and asserts
+    the pure exported functions only — no network, no dependencies. CI
+    (`.github/workflows/test.yml`) runs `node --check app.js` and `npm
+    test` on push / pull request to `main`. The site itself has no build
+    step; `package.json` only defines the `test` script.
 
 ## Honest limits (by design)
 - OCR is on demand: Tesseract.js (`chi_sim+eng`) loads from CDN only when
@@ -97,6 +115,8 @@ Static single-page app, three files, no build step, no backend:
 
 ## Files
 - `index.html`, `styles.css`, `app.js`
+- `tests/run.js` (Node unit tests, no dependencies), `package.json` (`test` script only)
+- `.github/workflows/test.yml` (CI: `node --check app.js` + `npm test` on push/PR to main)
 - `.kiro/specs/frankenstudy/{requirements,design,tasks}.md`
 - `.kiro/steering/{product,tech}.md`, `.kiro/settings/mcp.json`
 - `README.md`, `LICENSE` (MIT), `.gitignore` (must NOT ignore `/.kiro`)

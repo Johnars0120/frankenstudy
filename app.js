@@ -256,6 +256,56 @@ function transcriptionLanguage(selectorValue) {
   return '';
 }
 
+// ---- Backup / restore (pure helpers, exported for tests) ----
+// The backup is one JSON file: saved guides, review data, current inputs,
+// and LLM settings WITHOUT the API key. A backup file can be stored or
+// shared anywhere, so the key must never be in it — the key stays in the
+// browser it was typed into, and an import leaves the current key untouched.
+const BACKUP_FORMAT = 'frankenstudy-backup';
+const BACKUP_VERSION = 1;
+function buildBackupData(parts) {
+  const p = parts || {};
+  return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    guides: Array.isArray(p.guides) ? p.guides : [],
+    review: (p.review && typeof p.review === 'object' && !Array.isArray(p.review)) ? p.review : {},
+    inputs: {
+      pdf: typeof (p.inputs && p.inputs.pdf) === 'string' ? p.inputs.pdf : '',
+      note: typeof (p.inputs && p.inputs.note) === 'string' ? p.inputs.note : '',
+      voice: typeof (p.inputs && p.inputs.voice) === 'string' ? p.inputs.voice : ''
+    },
+    llm: {
+      endpoint: typeof (p.llm && p.llm.endpoint) === 'string' ? p.llm.endpoint : '',
+      model: typeof (p.llm && p.llm.model) === 'string' ? p.llm.model : '',
+      transcribeModel: typeof (p.llm && p.llm.transcribeModel) === 'string' ? p.llm.transcribeModel : '',
+      preferApi: !!(p.llm && p.llm.preferApi)
+    }
+  };
+}
+function isGuideShape(g) {
+  return g && typeof g === 'object' && typeof g.id === 'string' && typeof g.title === 'string' &&
+    Array.isArray(g.summary) && Array.isArray(g.cards) && Array.isArray(g.quiz) &&
+    g.cards.every(c => c && typeof c.front === 'string' && typeof c.back === 'string');
+}
+function validateBackupData(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, error: 'Not a JSON object.' };
+  if (obj.format !== BACKUP_FORMAT) return { ok: false, error: 'Not a FrankenStudy backup file (missing format "' + BACKUP_FORMAT + '").' };
+  if (obj.version !== BACKUP_VERSION) return { ok: false, error: 'Unsupported backup version ' + JSON.stringify(obj.version) + ' (expected ' + BACKUP_VERSION + ').' };
+  if (!Array.isArray(obj.guides)) return { ok: false, error: '"guides" must be a list.' };
+  if (!obj.guides.every(isGuideShape)) return { ok: false, error: 'A saved guide in the file is malformed (each guide needs id, title, summary, cards with front/back, and quiz).' };
+  if (!obj.review || typeof obj.review !== 'object' || Array.isArray(obj.review)) return { ok: false, error: '"review" must be an object.' };
+  for (const [k, v] of Object.entries(obj.review)) {
+    if (!v || typeof v !== 'object' || typeof v.front !== 'string' || typeof v.due !== 'string') {
+      return { ok: false, error: 'A review entry ("' + k + '") is malformed (each needs front and due).' };
+    }
+  }
+  if (obj.inputs !== undefined && (typeof obj.inputs !== 'object' || Array.isArray(obj.inputs))) return { ok: false, error: '"inputs" must be an object.' };
+  if (obj.llm !== undefined && (typeof obj.llm !== 'object' || Array.isArray(obj.llm))) return { ok: false, error: '"llm" must be an object.' };
+  return { ok: true, data: buildBackupData(obj) };
+}
+
 // ---- Review store (localStorage) ----
 const REVIEW_KEY = 'frankenstudy-review-v1';
 function loadReview() {
@@ -520,6 +570,65 @@ function deleteSavedGuide(id) {
   saveGuides(loadGuides().filter(x => x.id !== id));
   renderSavedGuides();
   $('save-status').textContent = 'Guide deleted.';
+}
+
+// ---- Backup / restore all data (one JSON file, local only) ----
+// Saved guides and review history live only in this browser's localStorage,
+// so clearing the browser or switching computers loses them. Export writes
+// one JSON backup file; Import reads it back. The API key is never in the
+// file (see buildBackupData) and an import never touches the current key.
+function exportAllData() {
+  const status = $('data-status');
+  const data = buildBackupData({
+    guides: loadGuides(),
+    review: loadReview(),
+    inputs: { pdf: $('pdf-text').value, note: $('note-text').value, voice: $('voice-text').value },
+    llm: loadLlmSettings()
+  });
+  const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'frankenstudy-backup-' + todayISO() + '.json';
+  a.click();
+  status.textContent = 'Backup downloaded: ' + data.guides.length + ' saved guide(s), ' + Object.keys(data.review).length + ' review record(s). Your API key is NOT included in the file.';
+  return data;
+}
+async function importDataFile(file) {
+  const status = $('data-status');
+  let parsed;
+  try {
+    parsed = JSON.parse(await file.text());
+  } catch (err) {
+    status.textContent = 'Import failed: this file is not valid JSON (' + err.message + '). Nothing was changed.';
+    return null;
+  }
+  const checked = validateBackupData(parsed);
+  if (!checked.ok) {
+    status.textContent = 'Import failed: ' + checked.error + ' Nothing was changed.';
+    return null;
+  }
+  const data = checked.data;
+  const existing = loadGuides();
+  if (existing.length && data.guides.length) {
+    const ok = confirm('Import will replace your ' + existing.length + ' saved guide(s) with the ' + data.guides.length + ' guide(s) in this backup file, and replace the review history too. Continue?');
+    if (!ok) { status.textContent = 'Import cancelled — nothing was changed.'; return null; }
+  }
+  saveGuides(data.guides);
+  saveReview(data.review);
+  $('pdf-text').value = data.inputs.pdf || '';
+  $('note-text').value = data.inputs.note || '';
+  $('voice-text').value = data.inputs.voice || '';
+  saveInputs();
+  if (data.llm.endpoint) $('llm-endpoint').value = data.llm.endpoint;
+  if (data.llm.model) $('llm-model').value = data.llm.model;
+  if (data.llm.transcribeModel) $('llm-transcribe-model').value = data.llm.transcribeModel;
+  if ($('prefer-api-transcribe')) $('prefer-api-transcribe').checked = !!data.llm.preferApi;
+  saveLlmSettings();
+  updateEnhanceState();
+  renderSavedGuides();
+  renderDueList();
+  status.textContent = 'Import complete: ' + data.guides.length + ' saved guide(s) and ' + Object.keys(data.review).length + ' review record(s) restored. Your API key was not in the backup, so it was left unchanged.';
+  return data;
 }
 
 // ---- Anki export (tab-separated, one card per line) ----
@@ -1000,6 +1109,8 @@ $('enhance-btn').addEventListener('click', runEnhance);
 });
 $('prefer-api-transcribe').addEventListener('change', saveLlmSettings);
 $('save-guide-btn').addEventListener('click', saveCurrentGuide);
+$('export-data-btn').addEventListener('click', exportAllData);
+$('import-input').addEventListener('change', e => { const f = e.target.files[0]; if (f) importDataFile(f); e.target.value = ''; });
 $('anki-btn').addEventListener('click', exportAnki);
 $('guide-search').addEventListener('input', renderSavedGuides);
 // Flashcard review buttons (delegated — cards are re-rendered on each stitch).
@@ -1082,4 +1193,4 @@ if (typeof document !== 'undefined') {
   renderDueList();
 }
 // Expose for testing in Node / headless checks
-if (typeof module !== 'undefined') module.exports = { splitSentences, scoreSentences, makeFlashcards, makeQuiz, topKeywords, words, hasCJK, definitionCard, SAMPLES, buildAnkiTsv, buildLlmRequest, nextReviewDue, reviewKey, REVIEW_STEPS, todayISO, audioApiBase, audioTranscriptionsUrl, transcriptionLanguage, MAX_AUDIO_BYTES };
+if (typeof module !== 'undefined') module.exports = { splitSentences, scoreSentences, makeFlashcards, makeQuiz, topKeywords, words, hasCJK, definitionCard, SAMPLES, buildAnkiTsv, buildLlmRequest, nextReviewDue, reviewKey, REVIEW_STEPS, todayISO, addDaysISO, audioApiBase, audioTranscriptionsUrl, transcriptionLanguage, MAX_AUDIO_BYTES, buildBackupData, validateBackupData, BACKUP_FORMAT, BACKUP_VERSION };
