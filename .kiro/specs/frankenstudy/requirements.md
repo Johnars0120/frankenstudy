@@ -32,10 +32,36 @@ University of Information Technology. Solo entrant, student.
   with checkable answers and a score. Quiz source sentences must be hidden
   until the user presses “Check answers”.
 - R7. Generation is client-side, extractive, deterministic apart from quiz
-  option shuffling. No paid API or API key is required. An optional API-key
-  field may be present but must never be sent anywhere by this page.
+  option shuffling. No paid API or API key is required for the extractive
+  guide. An optional “Enhance with LLM” action may call a user-configured
+  OpenAI-compatible chat completions endpoint (default
+  `https://api.openai.com/v1/chat/completions`, model default `gpt-4o-mini`,
+  both editable): the key is stored only in browser localStorage, sent only
+  to the configured endpoint and only when the user presses Enhance, only
+  the stitched sentences are sent, the result is labelled AI-enhanced and
+  shown beside the extractive summary, and without a key the button is
+  disabled with an explanation. No endpoint is called on page load.
 - R8. The guide can be downloaded as Markdown, including the summary, key
   points, flashcards (front → back), quiz (question, options, answer) and sources.
+- R14. Audio-file transcription: a “Transcribe audio file” button loads
+  Transformers.js Whisper tiny (`Xenova/whisper-tiny`) from CDN on demand,
+  runs locally in the browser with progress shown, decodes and resamples the
+  uploaded file to 16 kHz mono, and appends the transcript to the voice-text
+  box for editing. If it cannot run, the UI must say so clearly (no fake
+  transcript) and the paste fallback must still work. Live-mic Web Speech
+  transcription (R4) keeps working.
+- R15. Saved guides: after stitching, the user can save the guide under an
+  editable title (auto-suggested from the first summary sentence). Saved
+  guides are listed with date and source counts, can be searched by title
+  or keyword, loaded back, or deleted. They persist in localStorage across
+  reloads.
+- R16. Anki export: the current guide's flashcards can be exported as a
+  tab-separated `.txt` (front TAB back, one card per line) for Anki import,
+  in addition to the Markdown download (R8).
+- R17. Spaced review: each flashcard has Know / Don't know buttons. Know
+  steps the next-review date forward (+1, +3, +7 days, then up to +30 days);
+  Don't know marks the card due today. Review state is stored in
+  localStorage and the page shows a “Due for review” count and list.
 - R9. No secrets, no API keys, and no fake demo data that pretends to be a
   real lecture. Empty state must be honest about what is missing.
 - R10. The repo must contain a `/.kiro` directory at the root (not git-ignored),
@@ -55,7 +81,12 @@ University of Information Technology. Solo entrant, student.
 ## Non-functional requirements
 - N1. Works offline in the browser except for the pdf.js CDN (graceful
   fallback to pasted text when the CDN is unavailable). OCR needs network on
-  first use only; speech transcription needs a supporting browser.
+  first use only; Whisper needs network on first use (library + model) and
+  a WebAssembly-capable browser; speech transcription needs a supporting
+  browser. The LLM enhancement needs a user-supplied key and network to the
+  configured endpoint, and is always optional.
 - N2. Dark, readable Halloween / Frankenstein styling; keyboard-accessible
   flashcards and drop zones; responsive down to 360px wide.
-- N3. All file processing is local; no upload to any server.
+- N3. All file processing is local; no upload to any server except the two
+  opt-in cases the user explicitly triggers (the configured LLM endpoint,
+  and the browser vendor's speech service for live-mic transcription).

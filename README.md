@@ -12,6 +12,8 @@ study guide:
 3. **A voice recording** — recorded or uploaded, with playback, and
    transcribable live with your browser's built-in speech recognition
    (Chinese zh-CN / English en-US) via the “Transcribe speech” button.
+   Uploaded audio files can also be transcribed locally with Whisper
+   (see “Honest limits” — this depends on your browser).
 
 Press **“Stitch study guide”** and you get a summary, key points, flip
 flashcards, and a 5-question quiz — all generated locally from *your own*
@@ -19,6 +21,14 @@ words. Nothing is uploaded anywhere, no account and no API key are needed.
 Two one-click sample lectures (English and 中文) fill all three inputs so
 you can try it immediately, and your inputs are saved in the browser so a
 refresh does not lose them.
+
+You can also **save a guide** (with a title, searchable, reloadable),
+**export flashcards to Anki** (tab-separated `.txt`), and **review
+flashcards** with Know / Don't know buttons and a next-review date. An
+optional **“Enhance with LLM”** action can polish the summary using a
+model of your choice — only if you paste your own API key; without a key
+the button is disabled and the local guide still works fully (see
+“Optional LLM enhancement” below).
 
 ## The Frankenstein concept
 
@@ -55,6 +65,40 @@ bigrams, definition flashcards handle `X是…` / `X是指…` (for example
 English; only the lecture content can be Chinese. Try “Load sample lecture
 (中文)” for a full Chinese example.
 
+## Learning features
+
+- **Saved guides.** After stitching, press “Save this guide”. The title is
+  suggested from the first summary sentence and is editable. Saved guides
+  are listed with their date and source counts, can be searched by title or
+  keyword, loaded back, or deleted. They live in the browser's
+  `localStorage` — no account, no server.
+- **Anki export.** “Export flashcards (.txt)” downloads a tab-separated file
+  (front `TAB` back, one card per line) that Anki can import directly.
+  The Markdown download (summary + key points + flashcards + quiz) still
+  works as before.
+- **Spaced review.** Every flashcard has **Know** / **Don't know** buttons.
+  Know moves the next-review date forward (+1, +3, +7 days, then up to
+  +30 days); Don't know marks it due today. The page shows a “Due for
+  review” count and list, stored in `localStorage`.
+
+## Optional LLM enhancement
+
+The extractive guide is the default and needs nothing. If you want a
+polished version, paste your own API key into the “LLM API key (optional)”
+field, check the endpoint and model (defaults: OpenAI-compatible chat
+completions at `https://api.openai.com/v1/chat/completions`, model
+`gpt-4o-mini` — both editable), then press **“Enhance with LLM”**. Rules:
+
+- The key is stored **only in your browser's `localStorage`** and is never
+  committed, never logged, and never sent anywhere except the endpoint you
+  configured — and only when you press the button.
+- Only the stitched sentences from your own inputs are sent; nothing else.
+- The result is shown **labelled “AI-enhanced” next to the extractive
+  summary**, so you can compare. If the call fails, the error is shown and
+  the extractive guide stays.
+- Without a key the button is disabled with an explanation. No call is
+  ever made on page load, and there is no built-in key.
+
 ## Honest limits
 
 - **OCR is on demand, not magic.** Tesseract.js loads from CDN the first
@@ -65,12 +109,25 @@ English; only the lecture content can be Chinese. Try “Load sample lecture
   which is supported in Chrome (where the recognition service runs in the
   cloud — audio goes to the browser vendor, not to us). If the API is
   unavailable, the app says so and the paste fallback still works.
-- **No LLM call.** The study guide is extractive (top-scored sentences from
-  your inputs). The optional API-key field on the page is inert — it is
-  never sent anywhere by this page.
-- **No server.** There is no backend, no account, and no upload. Quiz source
-  sentences are shown only after you check your answers, so they cannot give
-  the answer away while you are answering.
+- **Uploaded-audio transcription (Whisper) is best-effort.** “Transcribe
+  audio file” loads Transformers.js Whisper tiny (`Xenova/whisper-tiny`)
+  from CDN on demand and runs it locally in your browser, with progress
+  shown. It needs network on first use (library + ~40 MB model), a modern
+  browser with WebAssembly, and a few minutes on the first run. In our
+  headless test browser the ONNX Runtime WebAssembly backend failed to
+  initialise, so file transcription could **not** be verified there — the
+  app shows a clear message instead of a fake transcript, and pasting a
+  transcript always works. If it fails for you too, use live-mic
+  transcription or paste the text.
+- **The LLM enhancement is optional and costs whatever your key costs.**
+  The model can only rephrase the sentences you give it; it is instructed
+  not to invent facts, but always check the result against your lecture —
+  the extractive summary beside it is the ground truth.
+- **No server.** There is no backend, no account, and no upload (except
+  the two opt-in cases above: the LLM endpoint you configure, and Chrome's
+  speech service for live-mic transcription). Quiz source sentences are
+  shown only after you check your answers, so they cannot give the answer
+  away while you are answering.
 
 ## How to run
 

@@ -32,9 +32,28 @@ Static single-page app, three files, no build step, no backend:
    keywords, shuffled. Capped at 5 questions. Answers are checked locally;
    the source sentence for each question is revealed only after checking.
 7. Persistence: inputs are saved to localStorage on Stitch and on change
-   (debounced) and restored on load; Clear removes them.
+   (debounced) and restored on load; Clear removes them. Saved guides are
+   kept in a separate localStorage key (`frankenstudy.guides.v1`) with title,
+   date, source counts, and the guide's summary/key points/flashcards/quiz.
+   Review state lives in `frankenstudy.review.v1` keyed by flashcard front,
+   storing the step (0–4) and the next-review date (ISO). Know steps +1/+3/
+   +7/+30 days, Don't know resets to today. Anki export is built by
+   `buildAnkiTsv` (front TAB back, one line per card).
 8. Samples: `SAMPLES.en` (10-sentence neural-networks lecture) and
    `SAMPLES.zh` (10-sentence 神经网络 lecture) fill all three inputs.
+9. Optional LLM enhance (`runEnhance`, `buildLlmRequest`): reads the key,
+   endpoint, and model from the UI/localStorage; if no key, the button is
+   disabled. On press it POSTs only the stitched sentences to the configured
+   chat-completions endpoint with a system prompt that forbids inventing
+   facts, and renders the reply labelled AI-enhanced beside the extractive
+   summary. Failures show the error and keep the extractive guide. No call
+   on page load; the key is never logged or committed.
+10. Audio-file transcription (`runWhisperFile`): the Transformers.js bundle
+    is an ES module, so it is loaded with dynamic `import()` (a classic
+    `<script>` tag fails with "Unexpected token 'export'"). The Whisper tiny
+    pipeline runs locally with progress callbacks; the uploaded file is
+    decoded with AudioContext and resampled to 16 kHz mono before inference.
+    The transcript is appended to the voice-text box for editing.
 
 ## Honest limits (by design)
 - OCR is on demand: Tesseract.js (`chi_sim+eng`) loads from CDN only when
@@ -43,7 +62,17 @@ Static single-page app, three files, no build step, no backend:
 - Speech recognition uses the browser's Web Speech API where supported
   (Chrome; audio goes to the browser vendor's service). If unsupported, the
   UI says so and the paste fallback still works.
-- No LLM call is made. The optional API-key field is inert in this build.
+- Uploaded-audio transcription is best-effort: Whisper tiny runs locally via
+  Transformers.js + ONNX Runtime WebAssembly, needs network on first use
+  (library + ~40 MB model) and a WebAssembly-capable browser. In our
+  headless test browser the ONNX Runtime wasm backend failed to initialise,
+  so file transcription could not be verified there; the app reports the
+  failure honestly and never fakes a transcript.
+- The LLM enhancement is optional: without a user-supplied key the button is
+  disabled; the key is stored only in the browser and sent only to the
+  user-configured endpoint on an explicit press; the model is instructed not
+  to invent facts, and its output is always shown beside the extractive
+  summary for comparison.
 
 ## Accessibility & layout
 - Drop zones are focusable buttons; flashcards flip on click, Enter, or Space.

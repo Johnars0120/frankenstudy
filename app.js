@@ -1,10 +1,14 @@
 /* FrankenStudy — client-side stitching.
-   No data leaves this page for the study guide itself: PDF text uses pdf.js
-   (CDN), OCR uses Tesseract.js (loaded from CDN only when you press the OCR
-   button), and speech transcription uses the browser's built-in Web Speech
-   API where supported (in Chrome that service runs in the cloud). No server,
-   no account, no API key, no paid service. The optional API-key field is
-   inert and is never sent anywhere. */
+   The study guide itself is generated locally: PDF text uses pdf.js (CDN),
+   OCR uses Tesseract.js (loaded from CDN only when you press the OCR
+   button), and live speech transcription uses the browser's built-in Web
+   Speech API where supported (in Chrome that service runs in the cloud).
+   Two features are explicitly optional and send data only when you press
+   their button: "Enhance with LLM" sends only the stitched sentences to a
+   user-configured OpenAI-compatible endpoint with a key you supply (stored
+   only in this browser's localStorage), and Whisper file transcription loads
+   the model in your browser and runs locally. No server of ours, no account,
+   no analytics. */
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -172,6 +176,75 @@ function escapeHtml(s) {
 }
 let currentQuiz = [];
 let currentCards = [];
+let lastSentences = [];
+let lastGuide = null; // {summary, keyPoints, cards, quiz, sources, inputs}
+
+// ---- Pure helpers (exported for Node tests) ----
+// Anki import format: one card per line, front TAB back.
+function buildAnkiTsv(cards) {
+  return (cards || []).map(c =>
+    String(c.front).replace(/[\t\r\n]+/g, ' ').trim() + '\t' +
+    String(c.back).replace(/[\t\r\n]+/g, ' ').trim()).join('\n');
+}
+// Spaced review: Know steps through +1, +3, +7, +14, +30 days; Don't know
+// resets to "review today". Dates are plain YYYY-MM-DD local dates.
+const REVIEW_STEPS = [1, 3, 7, 14, 30];
+function reviewKey(front) { return String(front || '').trim(); }
+function addDaysISO(fromDate, days) {
+  const d = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate() + days);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function todayISO(fromDate) {
+  const d = fromDate || new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function nextReviewDue(step, known, fromDate) {
+  const base = fromDate || new Date();
+  if (!known) return { step: 0, due: todayISO(base) };
+  const nextStep = Math.min(step + 1, REVIEW_STEPS.length - 1);
+  return { step: nextStep, due: addDaysISO(base, REVIEW_STEPS[nextStep]) };
+}
+// Build the LLM request from the stitched sentences only. Pure: no fetch,
+// no key is logged or stored here. Throws if the key or sentences are missing.
+function buildLlmRequest(opts) {
+  const endpoint = (opts.endpoint || '').trim();
+  const model = (opts.model || '').trim() || 'gpt-4o-mini';
+  const key = opts.key || '';
+  const sentences = opts.sentences || [];
+  if (!key) throw new Error('No API key set.');
+  if (!endpoint) throw new Error('No endpoint set.');
+  if (!sentences.length) throw new Error('No stitched sentences yet — press “Stitch study guide” first.');
+  const text = sentences.join(' ');
+  return {
+    url: endpoint,
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+    body: {
+      model,
+      temperature: 0.3,
+      messages: [
+        { role: 'system', content: 'You are a study assistant. Rewrite the lecture sentences below into a clearer 3-sentence summary and 5 bullet key points, using ONLY the information in those sentences, in the same language as the sentences. Do not invent facts, names, or numbers that are not in the sentences.' },
+        { role: 'user', content: text }
+      ]
+    }
+  };
+}
+
+// ---- Review store (localStorage) ----
+const REVIEW_KEY = 'frankenstudy-review-v1';
+function loadReview() {
+  try { return JSON.parse(localStorage.getItem(REVIEW_KEY) || '{}'); } catch (e) { return {}; }
+}
+function saveReview(store) {
+  try { localStorage.setItem(REVIEW_KEY, JSON.stringify(store)); } catch (e) { /* ignore */ }
+}
+// ---- Saved guides store (localStorage) ----
+const GUIDES_KEY = 'frankenstudy-guides-v1';
+function loadGuides() {
+  try { const v = JSON.parse(localStorage.getItem(GUIDES_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+function saveGuides(list) {
+  try { localStorage.setItem(GUIDES_KEY, JSON.stringify(list)); } catch (e) { /* ignore */ }
+}
 
 // ---- Sample lectures (fill all three inputs) ----
 const SAMPLES = {
@@ -264,15 +337,29 @@ function stitch() {
   const keyPoints = scored.slice(0, 6).map(x => x.sentence);
   currentCards = makeFlashcards(scored, corpus);
   currentQuiz = makeQuiz(scored, corpus);
+  lastSentences = sentences.slice();
+  lastGuide = {
+    summary, keyPoints, cards: currentCards, quiz: currentQuiz,
+    sources: parts.map(p => ({ label: p.label, words: p.text.split(/\s+/).length })),
+    inputs: { pdf, note, voice }, sentences: sentences.length
+  };
   saveInputs();
+  updateEnhanceState();
 
   $('source-summary').textContent = 'Stitched from: ' + parts.map(p => p.label).join(' + ') + ' — ' + sentences.length + ' sentences found.';
   $('summary').innerHTML = summary.map(s => '<p>' + escapeHtml(s) + '</p>').join('');
   $('key-points').innerHTML = keyPoints.map(s => '<li>' + escapeHtml(s) + '</li>').join('');
-  $('flashcards').innerHTML = currentCards.map((c, i) =>
-    '<div class="flash" tabindex="0" role="button" aria-label="Flashcard ' + (i + 1) + '"><div class="flash-inner">' +
+  $('flashcards').innerHTML = currentCards.map((c, i) => {
+    const key = reviewKey(c.front);
+    const rev = loadReview()[key];
+    const dueLabel = rev ? (' · Next review: ' + rev.due) : '';
+    return '<div class="flash-wrap"><div class="flash" tabindex="0" role="button" aria-label="Flashcard ' + (i + 1) + '"><div class="flash-inner">' +
     '<div class="flash-face"><strong>' + escapeHtml(c.front) + '</strong></div>' +
-    '<div class="flash-face flash-back">' + escapeHtml(c.back) + '</div></div></div>').join('');
+    '<div class="flash-face flash-back">' + escapeHtml(c.back) + '</div></div></div>' +
+    '<div class="review-row"><button class="btn small review-know" type="button" data-front="' + escapeHtml(c.front) + '" data-back="' + escapeHtml(c.back) + '">✓ Know</button>' +
+    '<button class="btn small secondary review-dont" type="button" data-front="' + escapeHtml(c.front) + '" data-back="' + escapeHtml(c.back) + '">✗ Don’t know</button>' +
+    '<span class="hint review-due-label">' + escapeHtml(dueLabel.trim()) + '</span></div></div>';
+  }).join('');
   document.querySelectorAll('.flash').forEach(el => {
     const flip = () => el.classList.toggle('flipped');
     el.addEventListener('click', flip);
@@ -289,7 +376,327 @@ function stitch() {
   $('sources-used').innerHTML = parts.map(p => '<li><strong>' + escapeHtml(p.label) + ':</strong> ' + p.text.split(/\s+/).length + ' words</li>').join('');
   $('output').hidden = false;
   $('stitch-status').textContent = 'Stitched! ' + summary.length + ' summary sentences, ' + keyPoints.length + ' key points, ' + currentCards.length + ' flashcards, ' + currentQuiz.length + ' quiz questions.';
+  $('llm-output').hidden = true;
+  $('llm-enhanced').innerHTML = '';
+  $('llm-status').textContent = '';
+  const titleBox = $('guide-title');
+  if (titleBox && !titleBox.value.trim()) titleBox.value = summary[0] ? summary[0].slice(0, 60) : 'My study guide';
+  renderDueList();
   $('output').scrollIntoView({ behavior: 'smooth' });
+}
+
+// ---- Spaced review (localStorage, no backend) ----
+function markReview(front, back, known) {
+  const store = loadReview();
+  const key = reviewKey(front);
+  const prev = store[key] || { step: 0, due: todayISO() };
+  const next = nextReviewDue(prev.step, known, new Date());
+  store[key] = { front, back, step: next.step, due: next.due, known, updated: todayISO() };
+  saveReview(store);
+  renderDueList();
+  // Refresh the due label on this card without re-stitching.
+  document.querySelectorAll('.review-row').forEach(row => {
+    const btn = row.querySelector('[data-front]');
+    if (btn && reviewKey(btn.getAttribute('data-front')) === key) {
+      const label = row.querySelector('.review-due-label');
+      if (label) label.textContent = 'Next review: ' + next.due;
+    }
+  });
+  return next;
+}
+function renderDueList() {
+  const list = $('due-list');
+  const count = $('due-count');
+  if (!list || !count) return;
+  const store = loadReview();
+  const today = todayISO();
+  const due = Object.values(store).filter(e => e.due <= today).sort((a, b) => a.due < b.due ? -1 : 1);
+  const upcoming = Object.values(store).filter(e => e.due > today).sort((a, b) => a.due < b.due ? -1 : 1);
+  count.textContent = due.length + ' due for review';
+  let html = '';
+  if (!due.length && !upcoming.length) {
+    html = '<p class="hint">No review history yet — press “✓ Know” or “✗ Don’t know” on a flashcard after stitching a guide.</p>';
+  } else {
+    if (due.length) {
+      html += '<p><strong>Due now:</strong></p><ul>' + due.map(e =>
+        '<li>' + escapeHtml(e.front) + ' <span class="hint">(due ' + escapeHtml(e.due) + ')</span></li>').join('') + '</ul>';
+    }
+    if (upcoming.length) {
+      html += '<p><strong>Coming up:</strong></p><ul>' + upcoming.map(e =>
+        '<li>' + escapeHtml(e.front) + ' <span class="hint">(next review ' + escapeHtml(e.due) + ')</span></li>').join('') + '</ul>';
+    }
+  }
+  list.innerHTML = html;
+}
+
+// ---- Saved guides (localStorage, no backend) ----
+function saveCurrentGuide() {
+  const status = $('save-status');
+  if (!lastGuide || !lastGuide.summary.length) {
+    status.textContent = 'Stitch a guide first, then save it.';
+    return null;
+  }
+  const title = ($('guide-title').value || '').trim() || lastGuide.summary[0].slice(0, 60);
+  const guides = loadGuides();
+  const guide = {
+    id: 'g' + Date.now(),
+    title,
+    date: todayISO(),
+    summary: lastGuide.summary, keyPoints: lastGuide.keyPoints,
+    cards: lastGuide.cards, quiz: lastGuide.quiz,
+    sources: lastGuide.sources, inputs: lastGuide.inputs, sentences: lastGuide.sentences
+  };
+  guides.unshift(guide);
+  saveGuides(guides);
+  renderSavedGuides();
+  status.textContent = 'Saved: “' + title + '”.';
+  return guide;
+}
+function renderSavedGuides() {
+  const list = $('saved-list');
+  if (!list) return;
+  const q = ($('guide-search').value || '').trim().toLowerCase();
+  const guides = loadGuides();
+  const shown = guides.filter(g => {
+    if (!q) return true;
+    const hay = (g.title + ' ' + g.summary.join(' ') + ' ' + g.cards.map(c => c.front + ' ' + c.back).join(' ')).toLowerCase();
+    return hay.includes(q);
+  });
+  if (!guides.length) {
+    list.innerHTML = '<p class="hint">No saved guides yet — stitch a guide, give it a title, and press “Save guide”.</p>';
+    return;
+  }
+  if (!shown.length) {
+    list.innerHTML = '<p class="hint">No saved guides match “' + escapeHtml(q) + '”.</p>';
+    return;
+  }
+  list.innerHTML = shown.map(g =>
+    '<div class="guide-item"><div><strong>' + escapeHtml(g.title) + '</strong><br>' +
+    '<span class="hint">' + escapeHtml(g.date) + ' · ' + g.sentences + ' sentences · ' +
+    g.cards.length + ' flashcards · ' + g.quiz.length + ' quiz questions</span></div>' +
+    '<div><button class="btn small guide-load" type="button" data-id="' + escapeHtml(g.id) + '">Load</button> ' +
+    '<button class="btn small secondary guide-delete" type="button" data-id="' + escapeHtml(g.id) + '">Delete</button></div></div>'
+  ).join('');
+}
+function loadSavedGuide(id) {
+  const g = loadGuides().find(x => x.id === id);
+  if (!g) return;
+  $('pdf-text').value = g.inputs.pdf || '';
+  $('note-text').value = g.inputs.note || '';
+  $('voice-text').value = g.inputs.voice || '';
+  saveInputs();
+  $('guide-title').value = g.title;
+  stitch();
+  $('save-status').textContent = 'Loaded saved guide: “' + g.title + '”.';
+}
+function deleteSavedGuide(id) {
+  saveGuides(loadGuides().filter(x => x.id !== id));
+  renderSavedGuides();
+  $('save-status').textContent = 'Guide deleted.';
+}
+
+// ---- Anki export (tab-separated, one card per line) ----
+function exportAnki() {
+  const status = $('save-status');
+  if (!currentCards.length) {
+    status.textContent = 'Stitch a guide first — there are no flashcards to export yet.';
+    return null;
+  }
+  const tsv = buildAnkiTsv(currentCards);
+  const blob = new Blob([tsv + '\n'], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'frankenstudy-flashcards.txt';
+  a.click();
+  status.textContent = 'Anki file downloaded: ' + currentCards.length + ' cards (front TAB back). Import it in Anki with File → Import.';
+  return tsv;
+}
+
+// ---- Optional LLM enhance (real call, only when the user presses Enhance) ----
+// The key is stored only in this browser's localStorage, never in the repo,
+// never logged, and sent only to the endpoint the user configured, only with
+// the stitched sentences, and only when the user explicitly presses Enhance.
+const LLM_STORE_KEY = 'frankenstudy-llm-v1';
+function loadLlmSettings() {
+  try { return JSON.parse(localStorage.getItem(LLM_STORE_KEY) || '{}'); } catch (e) { return {}; }
+}
+function saveLlmSettings() {
+  try {
+    localStorage.setItem(LLM_STORE_KEY, JSON.stringify({
+      endpoint: $('llm-endpoint').value.trim(),
+      model: $('llm-model').value.trim(),
+      key: $('llm-key').value
+    }));
+  } catch (e) { /* ignore */ }
+}
+function updateEnhanceState() {
+  const btn = $('enhance-btn');
+  const hint = $('llm-hint');
+  if (!btn) return;
+  const hasKey = !!($('llm-key').value || '').trim();
+  const hasGuide = lastSentences.length > 0;
+  btn.disabled = !(hasKey && hasGuide);
+  if (hint) {
+    hint.textContent = !hasGuide
+      ? 'Stitch a guide first, then add your API key above to enable Enhance.'
+      : !hasKey
+        ? 'Add your API key above to enable Enhance. Without a key the extractive guide still works fully.'
+        : 'Enhance will send only the stitched sentences to your configured endpoint.';
+  }
+}
+function renderLlmText(text) {
+  // Plain-text rendering: "- " lines become list items, the rest paragraphs.
+  const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
+  let html = '';
+  let inList = false;
+  for (const line of lines) {
+    const item = line.replace(/^[-•*]\s+/, '');
+    if (line !== item) {
+      if (!inList) { html += '<ul>'; inList = true; }
+      html += '<li>' + escapeHtml(item) + '</li>';
+    } else {
+      if (inList) { html += '</ul>'; inList = false; }
+      html += '<p>' + escapeHtml(line) + '</p>';
+    }
+  }
+  if (inList) html += '</ul>';
+  return html;
+}
+async function runEnhance() {
+  const btn = $('enhance-btn');
+  const status = $('llm-status');
+  const key = ($('llm-key').value || '').trim();
+  const endpoint = ($('llm-endpoint').value || '').trim();
+  const model = ($('llm-model').value || '').trim() || 'gpt-4o-mini';
+  let req;
+  try {
+    req = buildLlmRequest({ endpoint, model, key, sentences: lastSentences });
+  } catch (err) {
+    status.textContent = 'Enhance is not ready: ' + err.message;
+    return;
+  }
+  btn.disabled = true;
+  status.textContent = 'Asking the model… (only your stitched sentences are sent)';
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+    let res;
+    try {
+      res = await fetch(req.url, {
+        method: 'POST',
+        headers: req.headers,
+        body: JSON.stringify(req.body),
+        signal: controller.signal
+      });
+    } finally { clearTimeout(timer); }
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error('The model endpoint returned ' + res.status + (detail ? ': ' + detail.slice(0, 200) : ''));
+    }
+    const data = await res.json();
+    const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (!content || !String(content).trim()) throw new Error('The model returned no text.');
+    $('llm-enhanced').innerHTML = renderLlmText(content);
+    $('llm-output').hidden = false;
+    status.textContent = 'AI-enhanced version ready — compare it with the extractive summary above. It was written only from your sentences.';
+    $('llm-output').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (err) {
+    status.textContent = 'Enhance failed: ' + err.message + ' The extractive guide above is unchanged.';
+  } finally {
+    updateEnhanceState();
+  }
+}
+
+// ---- Uploaded-audio transcription with Whisper (Transformers.js, local) ----
+// Loads @xenova/transformers only when the button is pressed, runs the tiny
+// Whisper model in this browser, and appends the transcript to the voice box.
+// Nothing is uploaded: the model runs locally. If it cannot run, the UI says
+// so clearly and the paste fallback still works — no transcript is invented.
+let whisperTranscriber = null;
+let whisperRunning = false;
+let audioFile = null;
+function resampleTo16k(floatData, sampleRate) {
+  if (sampleRate === 16000) return floatData;
+  const ratio = sampleRate / 16000;
+  const outLen = Math.floor(floatData.length / ratio);
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const a = floatData[idx] || 0;
+    const b = floatData[Math.min(idx + 1, floatData.length - 1)] || 0;
+    out[i] = a + (b - a) * frac;
+  }
+  return out;
+}
+async function runWhisperFile() {
+  const status = $('whisper-status');
+  const btn = $('whisper-btn');
+  if (whisperRunning) return;
+  if (!audioFile) {
+    status.textContent = 'Upload an audio file first, then press “Transcribe uploaded audio”. You can also paste a transcript below.';
+    return;
+  }
+  whisperRunning = true;
+  btn.disabled = true;
+  try {
+    if (typeof window.transformers === 'undefined' || !window.transformers.pipeline) {
+      status.textContent = 'Loading the Whisper library (first use only, needs network)…';
+      // The jsdelivr build is an ES module (it ends in `export {...}`), so a
+      // classic <script> tag fails with "Unexpected token 'export'". Load it
+      // with a dynamic import instead.
+      const mod = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js');
+      window.transformers = mod;
+    }
+    if (typeof window.transformers === 'undefined' || !window.transformers.pipeline) {
+      throw new Error('Whisper library did not load.');
+    }
+    if (!whisperTranscriber) {
+      status.textContent = 'Loading the Whisper tiny model (first use only, about 40 MB, needs network)…';
+      whisperTranscriber = await window.transformers.pipeline(
+        'automatic-speech-recognition', 'Xenova/whisper-tiny',
+        { progress_callback: (p) => {
+          if (p && typeof p.progress === 'number') {
+            status.textContent = 'Loading Whisper model… ' + Math.round(p.progress * 100) + '%';
+          }
+        } }
+      );
+    }
+    status.textContent = 'Decoding your audio file…';
+    const buf = await audioFile.arrayBuffer();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioCtx();
+    let decoded;
+    try {
+      decoded = await ctx.decodeAudioData(buf.slice(0));
+    } finally {
+      try { await ctx.close(); } catch (e) { /* ignore */ }
+    }
+    const channel = decoded.getChannelData(0);
+    const audio16k = resampleTo16k(channel, decoded.sampleRate);
+    status.textContent = 'Transcribing with Whisper (runs locally in your browser)…';
+    const lang = (($('transcribe-lang') && $('transcribe-lang').value) || 'zh-CN');
+    const out = await whisperTranscriber(audio16k, {
+      chunk_length_s: 30, stride_length_s: 5,
+      language: lang.startsWith('zh') ? 'chinese' : 'english',
+      task: 'transcribe'
+    });
+    const text = (out && out.text || '').trim();
+    if (!text) {
+      status.textContent = 'Whisper finished but produced no text. The audio may be silent or too short — paste a transcript below instead.';
+      return;
+    }
+    const box = $('voice-text');
+    box.value = box.value.trim() ? box.value.trim() + ' ' + text : text;
+    scheduleSave();
+    status.textContent = 'Whisper transcript added (' + text.length + ' characters). Edit it below if anything is wrong.';
+  } catch (err) {
+    status.textContent = 'File transcription is unavailable right now (' + err.message + '). Paste a transcript below instead — the guide still works from pasted text.';
+  } finally {
+    whisperRunning = false;
+    btn.disabled = false;
+  }
 }
 
 // PDF upload
@@ -468,14 +875,41 @@ $('rec-stop').addEventListener('click', () => {
 });
 $('audio-input').addEventListener('change', e => {
   const f = e.target.files[0]; if (!f) return;
+  audioFile = f;
   const p = $('rec-player'); p.src = URL.createObjectURL(f); p.hidden = false;
-  $('voice-status').textContent = 'Audio attached: ' + f.name + '. Paste a transcript below, or use “Transcribe speech”, to include it in the guide.';
+  $('voice-status').textContent = 'Audio attached: ' + f.name + '. Press “Transcribe uploaded audio” for Whisper, or “Transcribe speech” for live speech, or paste a transcript below.';
+  $('whisper-status').textContent = '';
 });
 
 setupDrop('pdf-drop', 'pdf-input', handlePdf);
 setupDrop('note-drop', 'note-input', handleNote);
 $('ocr-btn').addEventListener('click', runOcr);
 $('transcribe-btn').addEventListener('click', toggleTranscribe);
+$('whisper-btn').addEventListener('click', runWhisperFile);
+$('enhance-btn').addEventListener('click', runEnhance);
+['llm-endpoint', 'llm-model', 'llm-key'].forEach(id => {
+  $(id).addEventListener('input', () => { saveLlmSettings(); updateEnhanceState(); });
+  $(id).addEventListener('change', () => { saveLlmSettings(); updateEnhanceState(); });
+});
+$('save-guide-btn').addEventListener('click', saveCurrentGuide);
+$('anki-btn').addEventListener('click', exportAnki);
+$('guide-search').addEventListener('input', renderSavedGuides);
+// Flashcard review buttons (delegated — cards are re-rendered on each stitch).
+$('flashcards').addEventListener('click', (e) => {
+  const btn = e.target.closest('.review-know, .review-dont');
+  if (!btn) return;
+  e.stopPropagation();
+  const known = btn.classList.contains('review-know');
+  const next = markReview(btn.getAttribute('data-front'), btn.getAttribute('data-back'), known);
+  btn.textContent = known ? '✓ Known — next ' + next.due : '✗ Again — due today';
+});
+// Saved-guide list buttons (delegated).
+$('saved-list').addEventListener('click', (e) => {
+  const loadBtn = e.target.closest('.guide-load');
+  const delBtn = e.target.closest('.guide-delete');
+  if (loadBtn) loadSavedGuide(loadBtn.getAttribute('data-id'));
+  if (delBtn) deleteSavedGuide(delBtn.getAttribute('data-id'));
+});
 $('sample-en-btn').addEventListener('click', () => loadSample('en'));
 $('sample-zh-btn').addEventListener('click', () => loadSample('zh'));
 ['pdf-text', 'note-text', 'voice-text'].forEach(id => $(id).addEventListener('input', scheduleSave));
@@ -523,6 +957,19 @@ $('download-btn').addEventListener('click', () => {
 });
 
 // Restore saved inputs on page load (refreshing does not lose your work).
-restoreInputs();
+// Guarded so Node unit tests can require this file without a DOM.
+if (typeof document !== 'undefined') {
+  restoreInputs();
+  // Restore LLM settings (endpoint/model/key) from this browser only.
+  (function restoreLlm() {
+    const s = loadLlmSettings();
+    if (s.endpoint) $('llm-endpoint').value = s.endpoint;
+    if (s.model) $('llm-model').value = s.model;
+    if (s.key) $('llm-key').value = s.key;
+    updateEnhanceState();
+  })();
+  renderSavedGuides();
+  renderDueList();
+}
 // Expose for testing in Node / headless checks
-if (typeof module !== 'undefined') module.exports = { splitSentences, scoreSentences, makeFlashcards, makeQuiz, topKeywords, words, hasCJK, definitionCard, SAMPLES };
+if (typeof module !== 'undefined') module.exports = { splitSentences, scoreSentences, makeFlashcards, makeQuiz, topKeywords, words, hasCJK, definitionCard, SAMPLES, buildAnkiTsv, buildLlmRequest, nextReviewDue, reviewKey, REVIEW_STEPS, todayISO };

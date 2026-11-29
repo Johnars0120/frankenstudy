@@ -25,7 +25,17 @@ main{max-width:1080px;margin:0 auto;padding:24px 18px 40px}
 .btn.secondary{background:transparent;color:var(--ink);border:1px solid var(--green)}
 .btn.big{font-size:18px;padding:12px 22px}
 .btn:disabled{opacity:.5;cursor:not-allowed}
-textarea,input[type=password],select{width:100%;background:#0b1710;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 system-ui,sans-serif}
+textarea,input[type=password],input[type=text],select{width:100%;background:#0b1710;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 system-ui,sans-serif}
+input[type=text]{margin-bottom:4px}
+.btn.small{padding:5px 12px;font-size:13px}
+.llm-panel{margin-top:16px;border-top:1px dashed var(--line);padding-top:12px}
+.llm-panel h3{margin:0 0 6px}
+.review-row{display:flex;gap:6px;align-items:center;margin:6px 0 12px;flex-wrap:wrap}
+.review-due-label{font-size:12px}
+.flash-wrap{margin-bottom:4px}
+#saved-section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+.guide-item{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--panel2)}
+#guide-search{max-width:480px}
 select{width:auto}
 .sample-row{margin-top:12px}
 .field-label{display:block;margin:12px 0 4px;font-weight:600}
