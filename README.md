@@ -13,7 +13,9 @@ study guide:
    transcribable live with your browser's built-in speech recognition
    (Chinese zh-CN / English en-US) via the “Transcribe speech” button.
    Uploaded audio files can also be transcribed locally with Whisper
-   (see “Honest limits” — this depends on your browser).
+   (see “Honest limits” — this depends on your browser). If local Whisper
+   cannot run and you have added your own API key, the app automatically
+   retries through your configured endpoint's audio API instead.
 
 Press **“Stitch study guide”** and you get a summary, key points, flip
 flashcards, and a 5-question quiz — all generated locally from *your own*
@@ -99,6 +101,17 @@ completions at `https://api.openai.com/v1/chat/completions`, model
 - Without a key the button is disabled with an explanation. No call is
   ever made on page load, and there is no built-in key.
 
+The same key and endpoint are also used for the uploaded-audio
+transcription fallback. If local Whisper fails, the app retries by POSTing
+the audio file (multipart, with the transcription model — default
+`whisper-1`, editable — and the language from the transcribe selector) to
+your endpoint's `/audio/transcriptions` (the base URL is derived from the
+endpoint above by stripping a trailing `/chat/completions` if present).
+Ticking “Prefer API transcription” skips local Whisper and goes straight
+to the API. Cost at the default OpenAI endpoint is about $0.006 per
+minute of audio; other endpoints may differ. Files over 25 MB are
+rejected with a clear message, since the audio API rejects them.
+
 ## Honest limits
 
 - **OCR is on demand, not magic.** Tesseract.js loads from CDN the first
@@ -109,23 +122,27 @@ completions at `https://api.openai.com/v1/chat/completions`, model
   which is supported in Chrome (where the recognition service runs in the
   cloud — audio goes to the browser vendor, not to us). If the API is
   unavailable, the app says so and the paste fallback still works.
-- **Uploaded-audio transcription (Whisper) is best-effort.** “Transcribe
-  audio file” loads Transformers.js Whisper tiny (`Xenova/whisper-tiny`)
-  from CDN on demand and runs it locally in your browser, with progress
-  shown. It needs network on first use (library + ~40 MB model), a modern
-  browser with WebAssembly, and a few minutes on the first run. In our
-  headless test browser the ONNX Runtime WebAssembly backend failed to
-  initialise, so file transcription could **not** be verified there — the
-  app shows a clear message instead of a fake transcript, and pasting a
-  transcript always works. If it fails for you too, use live-mic
-  transcription or paste the text.
+- **Uploaded-audio transcription (Whisper) is best-effort, with an API
+  fallback.** “Transcribe audio file” first tries Transformers.js Whisper
+  tiny (`Xenova/whisper-tiny`) from CDN on demand and runs it locally in
+  your browser, with progress shown. It needs network on first use
+  (library + ~40 MB model), a modern browser with WebAssembly, and a few
+  minutes on the first run. In our headless test browser the ONNX Runtime
+  WebAssembly backend failed to initialise, so local file transcription
+  could **not** be verified there. If local Whisper fails and you have
+  added an API key, the app automatically retries via your configured
+  endpoint's `/audio/transcriptions` (about $0.006/min at the default
+  OpenAI endpoint); the audio file is sent only to that endpoint, only
+  when you press Transcribe. With no key, the app says so plainly and
+  pasting a transcript always works. No transcript is ever faked.
 - **The LLM enhancement is optional and costs whatever your key costs.**
   The model can only rephrase the sentences you give it; it is instructed
   not to invent facts, but always check the result against your lecture —
   the extractive summary beside it is the ground truth.
 - **No server.** There is no backend, no account, and no upload (except
-  the two opt-in cases above: the LLM endpoint you configure, and Chrome's
-  speech service for live-mic transcription). Quiz source sentences are
+  the three opt-in cases above: the LLM endpoint you configure, the audio
+  API fallback for uploaded audio when local Whisper fails and you have
+  added a key, and Chrome's speech service for live-mic transcription). Quiz source sentences are
   shown only after you check your answers, so they cannot give the answer
   away while you are answering.
 

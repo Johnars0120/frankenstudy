@@ -7,8 +7,11 @@
    their button: "Enhance with LLM" sends only the stitched sentences to a
    user-configured OpenAI-compatible endpoint with a key you supply (stored
    only in this browser's localStorage), and Whisper file transcription loads
-   the model in your browser and runs locally. No server of ours, no account,
-   no analytics. */
+   the model in your browser and runs locally. If local Whisper cannot run,
+   and you have supplied an API key, the app can retry the transcription
+   through your configured endpoint's audio API — only when you press
+   Transcribe, and only the uploaded audio file is sent. No server of ours,
+   no account, no analytics. */
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -227,6 +230,30 @@ function buildLlmRequest(opts) {
       ]
     }
   };
+}
+
+// ---- Audio transcription API fallback (pure helpers, exported for tests) ----
+// The audio endpoint is derived from the same base URL the LLM panel uses:
+// strip a trailing /chat/completions if present, otherwise use the base
+// as-is, then append /audio/transcriptions. No fetch happens here.
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // 25 MB — the OpenAI audio API limit.
+function audioApiBase(endpoint) {
+  let base = (endpoint || '').trim().replace(/\/+$/, '');
+  if (base.toLowerCase().endsWith('/chat/completions')) {
+    base = base.slice(0, -'/chat/completions'.length).replace(/\/+$/, '');
+  }
+  return base;
+}
+function audioTranscriptionsUrl(endpoint) {
+  return audioApiBase(endpoint) + '/audio/transcriptions';
+}
+// Map the UI language selector to the API's language codes; anything else
+// (e.g. 'auto') means "omit language" and let the API detect it.
+function transcriptionLanguage(selectorValue) {
+  const v = (selectorValue || '').toLowerCase();
+  if (v.startsWith('zh')) return 'zh';
+  if (v.startsWith('en')) return 'en';
+  return '';
 }
 
 // ---- Review store (localStorage) ----
@@ -525,7 +552,9 @@ function saveLlmSettings() {
     localStorage.setItem(LLM_STORE_KEY, JSON.stringify({
       endpoint: $('llm-endpoint').value.trim(),
       model: $('llm-model').value.trim(),
-      key: $('llm-key').value
+      key: $('llm-key').value,
+      transcribeModel: $('llm-transcribe-model').value.trim(),
+      preferApi: !!($('prefer-api-transcribe') && $('prefer-api-transcribe').checked)
     }));
   } catch (e) { /* ignore */ }
 }
@@ -607,11 +636,14 @@ async function runEnhance() {
   }
 }
 
-// ---- Uploaded-audio transcription with Whisper (Transformers.js, local) ----
+// ---- Uploaded-audio transcription: local Whisper first, API fallback ----
 // Loads @xenova/transformers only when the button is pressed, runs the tiny
 // Whisper model in this browser, and appends the transcript to the voice box.
-// Nothing is uploaded: the model runs locally. If it cannot run, the UI says
-// so clearly and the paste fallback still works — no transcript is invented.
+// Nothing is uploaded by the local path. If local Whisper fails and the user
+// has set an API key, the app retries through the configured endpoint's
+// /audio/transcriptions API (the audio file is sent only there, only on this
+// press). If no key is set, or the API also fails, the UI says so clearly
+// and the paste fallback still works — no transcript is invented.
 let whisperTranscriber = null;
 let whisperRunning = false;
 let audioFile = null;
@@ -630,6 +662,98 @@ function resampleTo16k(floatData, sampleRate) {
   }
   return out;
 }
+// Local Whisper only. Returns the transcript text, or throws on any failure.
+async function runLocalWhisper(file) {
+  const status = $('whisper-status');
+  if (typeof window.transformers === 'undefined' || !window.transformers.pipeline) {
+    status.textContent = 'Loading the Whisper library (first use only, needs network)…';
+    // The jsdelivr build is an ES module (it ends in `export {...}`), so a
+    // classic <script> tag fails with "Unexpected token 'export'". Load it
+    // with a dynamic import instead.
+    const mod = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js');
+    window.transformers = mod;
+  }
+  if (typeof window.transformers === 'undefined' || !window.transformers.pipeline) {
+    throw new Error('Whisper library did not load.');
+  }
+  if (!whisperTranscriber) {
+    status.textContent = 'Loading the Whisper tiny model (first use only, about 40 MB, needs network)…';
+    whisperTranscriber = await window.transformers.pipeline(
+      'automatic-speech-recognition', 'Xenova/whisper-tiny',
+      { progress_callback: (p) => {
+        if (p && typeof p.progress === 'number') {
+          status.textContent = 'Loading Whisper model… ' + Math.round(p.progress * 100) + '%';
+        }
+      } }
+    );
+  }
+  status.textContent = 'Decoding your audio file…';
+  const buf = await file.arrayBuffer();
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AudioCtx();
+  let decoded;
+  try {
+    decoded = await ctx.decodeAudioData(buf.slice(0));
+  } finally {
+    try { await ctx.close(); } catch (e) { /* ignore */ }
+  }
+  const channel = decoded.getChannelData(0);
+  const audio16k = resampleTo16k(channel, decoded.sampleRate);
+  status.textContent = 'Transcribing with Whisper (runs locally in your browser)…';
+  const lang = (($('transcribe-lang') && $('transcribe-lang').value) || 'zh-CN');
+  const out = await whisperTranscriber(audio16k, {
+    chunk_length_s: 30, stride_length_s: 5,
+    language: lang.startsWith('zh') ? 'chinese' : 'english',
+    task: 'transcribe'
+  });
+  const text = (out && out.text || '').trim();
+  if (!text) throw new Error('Whisper finished but produced no text (the audio may be silent or too short).');
+  return text;
+}
+// API fallback: POST the audio file as multipart/form-data to the configured
+// endpoint's /audio/transcriptions, with the key the user supplied. The file
+// goes only to that endpoint, only when this is called. Returns the text.
+async function runApiTranscription(file) {
+  const key = ($('llm-key').value || '').trim();
+  const endpoint = ($('llm-endpoint').value || '').trim();
+  const model = ($('llm-transcribe-model').value || '').trim() || 'whisper-1';
+  if (!key) throw new Error('No API key set.');
+  if (!endpoint) throw new Error('No endpoint set.');
+  const url = audioTranscriptionsUrl(endpoint);
+  const form = new FormData();
+  form.append('file', file, file.name || 'audio.wav');
+  form.append('model', model);
+  const lang = transcriptionLanguage(($('transcribe-lang') && $('transcribe-lang').value) || '');
+  if (lang) form.append('language', lang);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120000);
+  let res;
+  try {
+    // Do not set Content-Type: the browser adds the multipart boundary.
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + key },
+      body: form,
+      signal: controller.signal
+    });
+  } finally { clearTimeout(timer); }
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error('The transcription endpoint returned ' + res.status + (detail ? ': ' + detail.slice(0, 200) : ''));
+  }
+  const data = await res.json();
+  const text = (data && data.text || '').trim();
+  if (!text) throw new Error('The API returned no transcript text.');
+  return text;
+}
+function appendTranscript(text, via) {
+  const box = $('voice-text');
+  box.value = box.value.trim() ? box.value.trim() + ' ' + text : text;
+  // Save immediately, not debounced: a reload within the 400 ms input
+  // debounce would otherwise lose a transcript the user just received.
+  saveInputs();
+  $('whisper-status').textContent = 'Transcript added via ' + via + ' (' + text.length + ' characters). Edit it below if anything is wrong.';
+}
 async function runWhisperFile() {
   const status = $('whisper-status');
   const btn = $('whisper-btn');
@@ -638,61 +762,42 @@ async function runWhisperFile() {
     status.textContent = 'Upload an audio file first, then press “Transcribe uploaded audio”. You can also paste a transcript below.';
     return;
   }
+  if (audioFile.size > MAX_AUDIO_BYTES) {
+    status.textContent = 'That audio file is over 25 MB (' + (audioFile.size / 1048576).toFixed(1) + ' MB) — the transcription API rejects files that large. Please use a shorter clip, or paste a transcript below.';
+    return;
+  }
   whisperRunning = true;
   btn.disabled = true;
   try {
-    if (typeof window.transformers === 'undefined' || !window.transformers.pipeline) {
-      status.textContent = 'Loading the Whisper library (first use only, needs network)…';
-      // The jsdelivr build is an ES module (it ends in `export {...}`), so a
-      // classic <script> tag fails with "Unexpected token 'export'". Load it
-      // with a dynamic import instead.
-      const mod = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js');
-      window.transformers = mod;
-    }
-    if (typeof window.transformers === 'undefined' || !window.transformers.pipeline) {
-      throw new Error('Whisper library did not load.');
-    }
-    if (!whisperTranscriber) {
-      status.textContent = 'Loading the Whisper tiny model (first use only, about 40 MB, needs network)…';
-      whisperTranscriber = await window.transformers.pipeline(
-        'automatic-speech-recognition', 'Xenova/whisper-tiny',
-        { progress_callback: (p) => {
-          if (p && typeof p.progress === 'number') {
-            status.textContent = 'Loading Whisper model… ' + Math.round(p.progress * 100) + '%';
-          }
-        } }
-      );
-    }
-    status.textContent = 'Decoding your audio file…';
-    const buf = await audioFile.arrayBuffer();
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AudioCtx();
-    let decoded;
-    try {
-      decoded = await ctx.decodeAudioData(buf.slice(0));
-    } finally {
-      try { await ctx.close(); } catch (e) { /* ignore */ }
-    }
-    const channel = decoded.getChannelData(0);
-    const audio16k = resampleTo16k(channel, decoded.sampleRate);
-    status.textContent = 'Transcribing with Whisper (runs locally in your browser)…';
-    const lang = (($('transcribe-lang') && $('transcribe-lang').value) || 'zh-CN');
-    const out = await whisperTranscriber(audio16k, {
-      chunk_length_s: 30, stride_length_s: 5,
-      language: lang.startsWith('zh') ? 'chinese' : 'english',
-      task: 'transcribe'
-    });
-    const text = (out && out.text || '').trim();
-    if (!text) {
-      status.textContent = 'Whisper finished but produced no text. The audio may be silent or too short — paste a transcript below instead.';
+    const key = ($('llm-key').value || '').trim();
+    const preferApi = !!($('prefer-api-transcribe') && $('prefer-api-transcribe').checked);
+    if (preferApi) {
+      if (!key) {
+        status.textContent = '“Prefer API transcription” is on but no API key is set. Add your key in the LLM panel below, or turn the option off to use local Whisper instead. Nothing was sent anywhere.';
+        return;
+      }
+      status.textContent = 'Transcribing with the API… (your audio file is sent only to your configured endpoint)';
+      try {
+        appendTranscript(await runApiTranscription(audioFile), 'the API');
+      } catch (err) {
+        status.textContent = 'API transcription failed: ' + err.message + ' Paste a transcript below instead — the guide still works from pasted text.';
+      }
       return;
     }
-    const box = $('voice-text');
-    box.value = box.value.trim() ? box.value.trim() + ' ' + text : text;
-    scheduleSave();
-    status.textContent = 'Whisper transcript added (' + text.length + ' characters). Edit it below if anything is wrong.';
-  } catch (err) {
-    status.textContent = 'File transcription is unavailable right now (' + err.message + '). Paste a transcript below instead — the guide still works from pasted text.';
+    try {
+      appendTranscript(await runLocalWhisper(audioFile), 'local Whisper');
+    } catch (localErr) {
+      if (!key) {
+        status.textContent = 'Local Whisper failed (' + localErr.message + '). Add your API key in the LLM panel below to retry automatically via the API, or paste a transcript below instead — the guide still works from pasted text.';
+        return;
+      }
+      status.textContent = 'Local Whisper failed, trying the API with your key… (' + localErr.message + ')';
+      try {
+        appendTranscript(await runApiTranscription(audioFile), 'the API (after local Whisper failed)');
+      } catch (apiErr) {
+        status.textContent = 'Both transcription methods failed. Local: ' + localErr.message + ' API: ' + apiErr.message + ' Paste a transcript below instead — the guide still works from pasted text.';
+      }
+    }
   } finally {
     whisperRunning = false;
     btn.disabled = false;
@@ -878,7 +983,9 @@ $('audio-input').addEventListener('change', e => {
   audioFile = f;
   const p = $('rec-player'); p.src = URL.createObjectURL(f); p.hidden = false;
   $('voice-status').textContent = 'Audio attached: ' + f.name + '. Press “Transcribe uploaded audio” for Whisper, or “Transcribe speech” for live speech, or paste a transcript below.';
-  $('whisper-status').textContent = '';
+  $('whisper-status').textContent = f.size > MAX_AUDIO_BYTES
+    ? 'Note: this file is over 25 MB (' + (f.size / 1048576).toFixed(1) + ' MB) — too large for transcription. Use a shorter clip, or paste a transcript below.'
+    : '';
 });
 
 setupDrop('pdf-drop', 'pdf-input', handlePdf);
@@ -887,10 +994,11 @@ $('ocr-btn').addEventListener('click', runOcr);
 $('transcribe-btn').addEventListener('click', toggleTranscribe);
 $('whisper-btn').addEventListener('click', runWhisperFile);
 $('enhance-btn').addEventListener('click', runEnhance);
-['llm-endpoint', 'llm-model', 'llm-key'].forEach(id => {
+['llm-endpoint', 'llm-model', 'llm-key', 'llm-transcribe-model'].forEach(id => {
   $(id).addEventListener('input', () => { saveLlmSettings(); updateEnhanceState(); });
   $(id).addEventListener('change', () => { saveLlmSettings(); updateEnhanceState(); });
 });
+$('prefer-api-transcribe').addEventListener('change', saveLlmSettings);
 $('save-guide-btn').addEventListener('click', saveCurrentGuide);
 $('anki-btn').addEventListener('click', exportAnki);
 $('guide-search').addEventListener('input', renderSavedGuides);
@@ -966,10 +1074,12 @@ if (typeof document !== 'undefined') {
     if (s.endpoint) $('llm-endpoint').value = s.endpoint;
     if (s.model) $('llm-model').value = s.model;
     if (s.key) $('llm-key').value = s.key;
+    if (s.transcribeModel) $('llm-transcribe-model').value = s.transcribeModel;
+    if (s.preferApi) $('prefer-api-transcribe').checked = true;
     updateEnhanceState();
   })();
   renderSavedGuides();
   renderDueList();
 }
 // Expose for testing in Node / headless checks
-if (typeof module !== 'undefined') module.exports = { splitSentences, scoreSentences, makeFlashcards, makeQuiz, topKeywords, words, hasCJK, definitionCard, SAMPLES, buildAnkiTsv, buildLlmRequest, nextReviewDue, reviewKey, REVIEW_STEPS, todayISO };
+if (typeof module !== 'undefined') module.exports = { splitSentences, scoreSentences, makeFlashcards, makeQuiz, topKeywords, words, hasCJK, definitionCard, SAMPLES, buildAnkiTsv, buildLlmRequest, nextReviewDue, reviewKey, REVIEW_STEPS, todayISO, audioApiBase, audioTranscriptionsUrl, transcriptionLanguage, MAX_AUDIO_BYTES };

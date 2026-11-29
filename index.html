@@ -97,6 +97,7 @@
       <label class="btn">Upload audio <input type="file" id="audio-input" accept="audio/*" hidden></label>
       <p><button class="btn secondary" id="whisper-btn" type="button">🎧 Transcribe uploaded audio (Whisper)</button></p>
       <p class="status" id="whisper-status" aria-live="polite"></p>
+      <p class="hint">Whisper first tries to transcribe locally in your browser (free, private). If that fails and you have added an API key in the LLM panel below, it automatically retries via your configured endpoint's <code>/audio/transcriptions</code> — about $0.006 per minute at the default OpenAI endpoint; other endpoints may differ. Your audio file is sent only to that endpoint, only when you press Transcribe. Files over 25 MB cannot be transcribed.</p>
       <label class="field-label" for="voice-text">Transcript (typed / pasted — used for the guide)</label>
       <textarea id="voice-text" rows="6" placeholder="Paste the transcript of the recording here…"></textarea>
       <p class="status" id="voice-status" aria-live="polite"></p>
@@ -112,11 +113,17 @@
       <p class="hint">Off by default. If you add your own API key, “Enhance with LLM” sends <strong>only</strong>
       the stitched sentences to the endpoint below and shows an AI-written summary next to the
       extractive one, so you can compare. The key is stored only in this browser. Without a key
-      the extractive guide still works fully — nothing is sent anywhere.</p>
+      the extractive guide still works fully — nothing is sent anywhere. The same key and endpoint
+      are also used for the uploaded-audio transcription fallback below: if local Whisper fails,
+      the audio file is sent to your endpoint's <code>/audio/transcriptions</code> using the
+      transcription model above.</p>
       <label class="field-label" for="llm-endpoint">Endpoint (OpenAI-compatible chat completions)</label>
       <input type="text" id="llm-endpoint" value="https://api.openai.com/v1/chat/completions" autocomplete="off">
       <label class="field-label" for="llm-model">Model</label>
       <input type="text" id="llm-model" value="gpt-4o-mini" autocomplete="off">
+      <label class="field-label" for="llm-transcribe-model">Transcription model (for uploaded audio)</label>
+      <input type="text" id="llm-transcribe-model" value="whisper-1" autocomplete="off">
+      <label class="check-row" for="prefer-api-transcribe"><input type="checkbox" id="prefer-api-transcribe"> Prefer API transcription — skip local Whisper and send the audio file straight to your configured endpoint (uses your key; about $0.006/min at the default OpenAI endpoint, other endpoints may differ).</label>
       <label class="field-label" for="llm-key">API key (stored only in this browser)</label>
       <input type="password" id="llm-key" placeholder="Leave blank — the guide works without it" autocomplete="off">
       <p><button class="btn" id="enhance-btn" type="button" disabled>✨ Enhance with LLM</button>
@@ -174,8 +181,10 @@
 <footer>
   <p>FrankenStudy · Kiroween 2026 · Frankenstein category · Built with Kiro specs, steering and hooks.
   Study-guide generation is local; OCR loads on demand, speech transcription uses your
-  browser's built-in service, Whisper file transcription runs locally in your browser, and the
-  optional LLM enhance sends only your stitched sentences to the endpoint you configure.
+  browser's built-in service, Whisper file transcription runs locally in your browser,
+  falling back to your configured API endpoint only if local transcription fails
+  (or you tick “Prefer API transcription”) and you have added a key. The optional
+  LLM enhance sends only your stitched sentences to the endpoint you configure.
   No data is sent to our servers. See README.md for how Kiro was used.</p>
 </footer>
 <script src="app.js"></script>

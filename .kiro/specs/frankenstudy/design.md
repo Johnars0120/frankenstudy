@@ -54,6 +54,18 @@ Static single-page app, three files, no build step, no backend:
     pipeline runs locally with progress callbacks; the uploaded file is
     decoded with AudioContext and resampled to 16 kHz mono before inference.
     The transcript is appended to the voice-text box for editing.
+11. Audio API fallback (`runApiTranscription`, `audioApiBase`,
+    `audioTranscriptionsUrl`, `transcriptionLanguage`): if local Whisper
+    throws and a key is set, the app POSTs the file as multipart/form-data
+    (`file`, `model`, optional `language`) to the configured endpoint's
+    `/audio/transcriptions`, with `Authorization: Bearer <key>` and no
+    manually-set Content-Type (the browser adds the multipart boundary).
+    The base URL is derived from the LLM endpoint by stripping a trailing
+    `/chat/completions`. The transcription model defaults to `whisper-1`
+    and is editable; a “Prefer API transcription” checkbox (default off)
+    skips local Whisper. Files over 25 MB (`MAX_AUDIO_BYTES`) are refused
+    before any attempt. With no key, no request is ever sent. Both
+    failures are reported plainly and existing text is kept.
 
 ## Honest limits (by design)
 - OCR is on demand: Tesseract.js (`chi_sim+eng`) loads from CDN only when
@@ -66,8 +78,11 @@ Static single-page app, three files, no build step, no backend:
   Transformers.js + ONNX Runtime WebAssembly, needs network on first use
   (library + ~40 MB model) and a WebAssembly-capable browser. In our
   headless test browser the ONNX Runtime wasm backend failed to initialise,
-  so file transcription could not be verified there; the app reports the
-  failure honestly and never fakes a transcript.
+  so local file transcription could not be verified there; the app reports
+  the failure honestly and never fakes a transcript. If a key is set, the
+  app retries automatically through the configured endpoint's audio API
+  (about $0.006/min at the default OpenAI endpoint); with no key, no
+  request is sent and the paste fallback still works.
 - The LLM enhancement is optional: without a user-supplied key the button is
   disabled; the key is stored only in the browser and sent only to the
   user-configured endpoint on an explicit press; the model is instructed not

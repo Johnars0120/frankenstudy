@@ -29,6 +29,8 @@ textarea,input[type=password],input[type=text],select{width:100%;background:#0b1
 input[type=text]{margin-bottom:4px}
 .btn.small{padding:5px 12px;font-size:13px}
 .llm-panel{margin-top:16px;border-top:1px dashed var(--line);padding-top:12px}
+.check-row{display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:14px;color:var(--muted);font-weight:400}
+.check-row input{margin-top:4px;flex:none}
 .llm-panel h3{margin:0 0 6px}
 .review-row{display:flex;gap:6px;align-items:center;margin:6px 0 12px;flex-wrap:wrap}
 .review-due-label{font-size:12px}

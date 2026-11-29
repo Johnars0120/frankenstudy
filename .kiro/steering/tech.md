@@ -8,13 +8,18 @@
   browser's built-in Web Speech API — no key, no server of ours; in Chrome
   the audio goes to the browser vendor's service, and the UI must say so.
   If any of these fail to load, the app must still work from pasted text.
-- All processing is client-side, except the two opt-in cases the user
+- All processing is client-side, except the three opt-in cases the user
   explicitly triggers: the LLM endpoint the user configures (key sent only
-  there, only when Enhance is pressed) and Chrome's speech service for
-  live-mic transcription. No analytics, no other upload.
+  there, only when Enhance is pressed), the audio API fallback for
+  uploaded audio (the audio file sent only to the configured endpoint's
+  `/audio/transcriptions`, only when Transcribe is pressed and local
+  Whisper has failed or “Prefer API transcription” is ticked, and only
+  when a key is set), and Chrome's speech service for live-mic
+  transcription. No analytics, no other upload.
 - No secrets in the repo. The optional API-key input is stored only in the
   user's browser localStorage and is sent only to the user-configured
-  OpenAI-compatible endpoint when the user presses “Enhance with LLM”.
+  OpenAI-compatible endpoint when the user presses “Enhance with LLM” or
+  when the audio transcription fallback runs.
   Never hardcode a key, never log one, never call any endpoint on page load.
 - Keep functions small and testable: `splitSentences`, `scoreSentences`,
   `makeFlashcards`, `makeQuiz`, `topKeywords` are exported for Node checks.

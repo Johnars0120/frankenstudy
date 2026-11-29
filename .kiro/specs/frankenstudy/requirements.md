@@ -43,13 +43,23 @@ University of Information Technology. Solo entrant, student.
   disabled with an explanation. No endpoint is called on page load.
 - R8. The guide can be downloaded as Markdown, including the summary, key
   points, flashcards (front → back), quiz (question, options, answer) and sources.
-- R14. Audio-file transcription: a “Transcribe audio file” button loads
-  Transformers.js Whisper tiny (`Xenova/whisper-tiny`) from CDN on demand,
-  runs locally in the browser with progress shown, decodes and resamples the
-  uploaded file to 16 kHz mono, and appends the transcript to the voice-text
-  box for editing. If it cannot run, the UI must say so clearly (no fake
-  transcript) and the paste fallback must still work. Live-mic Web Speech
-  transcription (R4) keeps working.
+- R14. Audio-file transcription: a “Transcribe audio file” button first
+  tries Transformers.js Whisper tiny (`Xenova/whisper-tiny`) from CDN on
+  demand, running locally in the browser with progress shown, decoding and
+  resampling the uploaded file to 16 kHz mono, and appending the transcript
+  to the voice-text box for editing. If local Whisper fails and the user
+  has set an API key (the same key/endpoint fields the LLM panel uses),
+  the app must automatically retry via the configured endpoint's
+  `/audio/transcriptions` (base URL derived by stripping a trailing
+  `/chat/completions` if present; transcription model default `whisper-1`,
+  editable; language from the transcribe selector, zh → `zh`, en → `en`,
+  otherwise omitted), with clear status at each step. A “Prefer API
+  transcription” checkbox (default off) must skip local Whisper and go
+  straight to the API when a key is set. Files over 25 MB must be refused
+  with a clear message. If no key is set, no request must be sent; if the
+  API also fails, the error must be shown plainly and existing text kept.
+  No transcript may ever be faked. Live-mic Web Speech transcription (R4)
+  keeps working.
 - R15. Saved guides: after stitching, the user can save the guide under an
   editable title (auto-suggested from the first summary sentence). Saved
   guides are listed with date and source counts, can be searched by title
@@ -84,9 +94,13 @@ University of Information Technology. Solo entrant, student.
   first use only; Whisper needs network on first use (library + model) and
   a WebAssembly-capable browser; speech transcription needs a supporting
   browser. The LLM enhancement needs a user-supplied key and network to the
-  configured endpoint, and is always optional.
+  configured endpoint, and is always optional. The audio API fallback needs
+  the same key and sends only the uploaded audio file, only on an explicit
+  transcribe press after local Whisper fails (or when “Prefer API
+  transcription” is ticked).
 - N2. Dark, readable Halloween / Frankenstein styling; keyboard-accessible
   flashcards and drop zones; responsive down to 360px wide.
-- N3. All file processing is local; no upload to any server except the two
+- N3. All file processing is local; no upload to any server except the three
   opt-in cases the user explicitly triggers (the configured LLM endpoint,
-  and the browser vendor's speech service for live-mic transcription).
+  the audio API fallback for uploaded audio, and the browser vendor's speech
+  service for live-mic transcription).
