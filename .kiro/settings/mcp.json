@@ -1,0 +1,1 @@
+{"mcpServers":{"filesystem":{"args":["-y","@modelcontextprotocol/server-filesystem","."],"command":"npx","note":"Local file access for Kiro to read/write this project. No remote MCP server is required to run the app itself."}}}

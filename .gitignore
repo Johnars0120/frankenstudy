@@ -1,0 +1,10 @@
+# FrankenStudy .gitignore
+# NOTE: /.kiro is intentionally NOT ignored — Kiroween requires it at the repo root.
+node_modules/
+dist/
+build/
+.DS_Store
+*.log
+.env
+.env.*
+!/.kiro/

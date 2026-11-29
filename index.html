@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FrankenStudy — Stitch Your Lectures Back to Life</title>
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="monster" aria-hidden="true">
+      <svg viewBox="0 0 100 100" width="52" height="52" role="img" aria-label="FrankenStudy monster">
+        <rect x="22" y="28" width="56" height="52" rx="12" fill="#7bc47f"/>
+        <rect x="22" y="28" width="56" height="14" rx="7" fill="#5da864"/>
+        <rect x="14" y="46" width="8" height="6" fill="#c0c0c0"/><rect x="78" y="46" width="8" height="6" fill="#c0c0c0"/>
+        <circle cx="40" cy="52" r="6" fill="#fff"/><circle cx="60" cy="52" r="6" fill="#fff"/>
+        <circle cx="41" cy="53" r="3" fill="#1a1a1a"/><circle cx="59" cy="53" r="3" fill="#1a1a1a"/>
+        <path d="M38 68 Q50 76 62 68" stroke="#1a1a1a" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <path d="M28 30 L34 22 M34 30 L40 22" stroke="#8a8a8a" stroke-width="3" stroke-linecap="round"/>
+        <path d="M22 44 L78 44" stroke="#2f6b33" stroke-width="2" stroke-dasharray="5 4"/>
+      </svg>
+    </span>
+    <div>
+      <h1>FrankenStudy</h1>
+      <p class="tagline">Stitch lecture PDFs, handwritten notes &amp; voice into one living study guide.</p>
+    </div>
+  </div>
+  <div class="badge">Kiroween 2026 · Frankenstein</div>
+</header>
+
+<main>
+  <section class="intro">
+    <h2>How the monster is made</h2>
+    <p>Three inputs that never belonged together — a PDF, a photo of handwriting, and a voice
+    recording — are stitched into one guide. Nothing leaves your browser: all parsing and
+    study-guide generation runs locally. No account, no API key, no paid service is required.
+    If a file cannot be parsed automatically, paste its text and the stitcher uses that instead.</p>
+    <ol class="steps">
+      <li><strong>1 · Feed the monster</strong> — add a PDF, a note photo, and/or a voice clip.</li>
+      <li><strong>2 · Stitch it</strong> — press “Stitch study guide”.</li>
+      <li><strong>3 · Study</strong> — read the summary, flip flashcards, take the 5-question quiz.</li>
+    </ol>
+  </section>
+
+  <section class="grid" aria-label="Inputs">
+    <article class="card" id="pdf-card">
+      <h2>📄 Lecture PDF</h2>
+      <p class="hint">Drag a PDF here or choose a file. Text is extracted in your browser with pdf.js.
+      If extraction fails, paste the text below.</p>
+      <div class="dropzone" id="pdf-drop" tabindex="0" role="button" aria-label="Upload lecture PDF">
+        <span>Drop a PDF here, or</span>
+        <label class="btn">Choose PDF <input type="file" id="pdf-input" accept="application/pdf" hidden></label>
+      </div>
+      <label class="field-label" for="pdf-text">PDF text (pasted, or filled automatically after upload)</label>
+      <textarea id="pdf-text" rows="6" placeholder="Paste lecture text here if the PDF cannot be parsed…"></textarea>
+      <p class="status" id="pdf-status" aria-live="polite"></p>
+    </article>
+
+    <article class="card" id="note-card">
+      <h2>✍️ Handwritten notes</h2>
+      <p class="hint">Upload a photo of your notes to keep it attached to the guide. This build does
+      not run OCR in the browser, so paste the note text — that is the text the stitcher uses.</p>
+      <div class="dropzone" id="note-drop" tabindex="0" role="button" aria-label="Upload note photo">
+        <span>Drop a photo here, or</span>
+        <label class="btn">Choose photo <input type="file" id="note-input" accept="image/*" hidden></label>
+      </div>
+      <img id="note-preview" alt="Preview of your handwritten notes" hidden>
+      <label class="field-label" for="note-text">Note text (typed / pasted — used for the guide)</label>
+      <textarea id="note-text" rows="6" placeholder="Type or paste what your handwritten notes say…"></textarea>
+      <p class="status" id="note-status" aria-live="polite"></p>
+    </article>
+
+    <article class="card" id="voice-card">
+      <h2>🎙️ Voice recording</h2>
+      <p class="hint">Record a short explanation or upload an audio file. This build does not run
+      speech recognition in the browser, so paste a transcript — that is the text the stitcher uses.</p>
+      <div class="rec-row">
+        <button class="btn" id="rec-start" type="button">● Record</button>
+        <button class="btn secondary" id="rec-stop" type="button" disabled>Stop</button>
+        <span class="status" id="rec-status" aria-live="polite">Microphone is only used if you press Record.</span>
+      </div>
+      <audio id="rec-player" controls hidden></audio>
+      <label class="btn">Upload audio <input type="file" id="audio-input" accept="audio/*" hidden></label>
+      <label class="field-label" for="voice-text">Transcript (typed / pasted — used for the guide)</label>
+      <textarea id="voice-text" rows="6" placeholder="Paste the transcript of the recording here…"></textarea>
+      <p class="status" id="voice-status" aria-live="polite"></p>
+    </article>
+  </section>
+
+  <section class="stitch-bar">
+    <button class="btn big" id="stitch-btn" type="button">⚡ Stitch study guide</button>
+    <button class="btn secondary" id="clear-btn" type="button">Clear all inputs</button>
+    <label class="llm-field">Optional LLM API key (never sent anywhere by this page; only stored in your browser if you use the optional enhance button)
+      <input type="password" id="llm-key" placeholder="Leave blank — the guide works without it" autocomplete="off">
+    </label>
+    <p class="status" id="stitch-status" aria-live="polite"></p>
+  </section>
+
+  <section id="output" hidden aria-label="Study guide output">
+    <h2>🧟 Your stitched study guide</h2>
+    <p class="hint" id="source-summary"></p>
+
+    <h3>Summary</h3>
+    <div id="summary" class="output-box"></div>
+
+    <h3>Key points</h3>
+    <ul id="key-points" class="output-box"></ul>
+
+    <h3>Flashcards — click a card to flip it</h3>
+    <div id="flashcards" class="flash-grid"></div>
+
+    <h3>Quiz — 5 questions</h3>
+    <div id="quiz"></div>
+    <p><button class="btn" id="check-quiz" type="button">Check answers</button>
+    <span class="status" id="quiz-score" aria-live="polite"></span></p>
+
+    <h3>Sources used</h3>
+    <ul id="sources-used" class="output-box"></ul>
+    <p><button class="btn secondary" id="download-btn" type="button">Download guide as .md</button></p>
+  </section>
+</main>
+
+<footer>
+  <p>FrankenStudy · Kiroween 2026 · Frankenstein category · Built with Kiro specs, steering and hooks.
+  All processing is local; no data is uploaded. See README.md for how Kiro was used.</p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
